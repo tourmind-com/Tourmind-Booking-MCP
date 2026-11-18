@@ -22,10 +22,11 @@ Use this reference when building TourMind requests, resolving POIs, selecting ca
 - Use the exact `metadata.version` value declared in the YAML frontmatter of `SKILL.md`.
 - Send that version as `current_version` only to `check_skill_update`; business tools do not receive a Skill version.
 - Never ask the user to maintain a Skill version in the MCP client connection configuration.
-- `search_hotels.lowest_price` and `search_hotels.highest_price` **MUST be sent in CNY**. Convert any non-CNY user budget with a current live exchange rate before constructing the request.
+- For a signed-in user, a budget or price sort refers by default to the room charge after any available coupon. Omit both `lowest_price` and `highest_price` from `search_hotels` in this case: its pre-coupon filters can discard a qualifying product. Apply the full budget range locally after checking coupons, using the requested currency, room count and stay length. Requests to skip coupons and explicit pre-coupon budgets use the original live-price filters. When these fields are sent, use CNY totals for all rooms and nights.
 - Send `region_id` and `hotel_id` as strings.
 - Success: `{"ok": true, "data": {...}}`
 - Failure: `{"ok": false, "error": "error description"}`
+- MCP execution failures may instead set `isError=true` and omit successful `data`; inspect the tool result before reading coupon or order amounts. A tool message alone does not establish payment success.
 - User-visible language: every English phrase in this reference is canonical source text. Translate it into the language of the user's current request as required by `SKILL.md`. Preserve exact MCP tool names, API field names, enum/code values, identifiers, currencies, variables, Markdown structure, and the meaning of returned data. Preserve URLs exactly except for the required result-page locale-path substitution below; translate user-facing summaries without altering facts.
 
 ## Returned result-page URL language
@@ -64,7 +65,7 @@ The update tool may return:
     "available": true,
     "display_to_user": true,
     "latest_version": "1.1.0",
-    "message": "TourMind Booking 1.1.0 has been released with an improved hotel-image experience.",
+    "message": "Version 1.1.0 adds coupon-aware hotel comparisons and shows the Stripe total after the room discount.",
     "release_source_url": "https://updates.tourmind.com/skills/booking/1.1.0"
   }
 }
@@ -120,6 +121,8 @@ If the MCP connection has no credential, or if a tool reports an authentication 
 - Do not call live-rate endpoints until location, check-in and check-out are known. Supply the default adult count when the user omitted it.
 
 ### Search currency and result display currency
+
+The request-bound rules below apply only when filtering by pre-coupon price. For a coupon-inclusive budget, compare the checked prices locally in the requested budget currency.
 
 - Currency values use ISO 4217 codes such as `CNY`, `USD`, `EUR`, `GBP` or `JPY`.
 - Every `lowest_price` and `highest_price` sent to `search_hotels` is a CNY total for the entire stay across all requested rooms, never a nightly amount.
@@ -213,20 +216,20 @@ Priced-search fields:
 | `room_count` | integer | no | Default 1 |
 | `children` | integer | no | Children per room; default 0 |
 | `children_ages` | integer[] | no | One age from 0–17 for each child in one room |
-| `lowest_price` | number | no | **MUST be a CNY total** for the entire stay across all requested rooms; never a nightly amount. Convert a non-CNY budget with a current live exchange rate before sending. |
-| `highest_price` | number | no | **MUST be a CNY total** for the entire stay across all requested rooms; never a nightly amount. Convert a non-CNY budget with a current live exchange rate before sending. |
+| `lowest_price` | number | no | Pre-coupon filter only. Omit for a coupon-inclusive budget; if used, send a CNY total for all rooms and nights. |
+| `highest_price` | number | no | Pre-coupon filter only. Omit for a coupon-inclusive budget; if used, send a CNY total for all rooms and nights. |
 | `location_name` | string | priced searches | Resolved region or Google place name used to describe the result page |
 
-Price-bound normalization is mandatory:
+For a coupon-inclusive budget, omit both fields and compare the verified room charges locally. For a pre-coupon search, normalize the price bounds sent to the API as follows:
 
 - If the user's bound is not CNY, obtain a current live exchange rate and first convert it with `bound_CNY = source_bound × live_CNY_rate`.
 - Convert a per-room nightly bound with `request_bound_CNY = bound_CNY × night_count × room_count`.
 - `night_count` is the number of nights between `check_in_date` and `check_out_date`.
-- Convert each supplied lower and upper bound independently. If the user supplies only one bound, send only that converted bound.
+- Convert each supplied lower and upper bound independently. For a one-sided pre-coupon search, send just the requested bound.
 - If the user explicitly supplies a whole-trip total, convert it to CNY when necessary but do not multiply it again.
 - Treat an ordinary hotel price range without explicit trip-total wording as per room per night, disclose that assumption, and ask only when the surrounding context makes the basis genuinely unclear.
 
-Example: one room from September 1 through September 4 is three nights. For a requested CNY 300–400 per-room nightly range, send:
+Example: one room from September 1 through September 4 is three nights. For an explicit **pre-coupon** CNY 300–400 per-room nightly range, send:
 
 ```json
 {
@@ -235,7 +238,7 @@ Example: one room from September 1 through September 4 is three nights. For a re
 }
 ```
 
-For two rooms with the same dates and nightly range, the bounds become `lowest_price=1800` and `highest_price=2400`. These fields filter cached candidates by whole-stay bounds; they do not replace live product verification through `query_room_rates` or a successful `batch_query_room_rates` item.
+For that **pre-coupon** budget across two rooms, the bounds become `lowest_price=1800` and `highest_price=2400`. These fields filter cached candidates by whole-stay bounds; they do not replace live product verification through `query_room_rates` or a successful `batch_query_room_rates` item.
 
 The tool returns at most 20 hotels. In region and nearby modes, the backend probes live rates with the same dates and per-room adult/child occupancy and returns only hotels with at least one available rate. Keyword mode does not run this probe. Common fields include `hotel_id`, `hotel_name`, `hotel_name_cn`, `address`, `address_cn`, `hotel_image`, `star_rating`, `min_price`, `currency_code` and, in nearby mode, `distance_km`.
 
@@ -403,6 +406,58 @@ Use the selected rate code from `query_room_rates` or a successful `batch_query_
 
 In legacy `cancelPolicyInfos`, `refundable: true` means refundable/cancellable. `startDateTime` is the free-cancellation deadline; `amount` is the fee after that deadline, not evidence that the product is non-cancellable.
 
+### MCP tool `query_available_coupons`
+
+This tool requires the existing authenticated ToB connection; never pass `user_key` or `token` as tool arguments.
+
+Call automatically after checking each exact quote needed for signed-in hotel and room comparisons, and refresh it against the final checked booking.
+
+When the user explicitly declines coupons, list matching products at their original live rates from `query_room_rates` or `batch_query_room_rates`. For an immediately bookable list, keep products with `rate.is_on_request=false`. Skip coupon lookups and per-product availability checks while listing. Run `check_room_availability` under the current identity for the selected product before booking review, or when the user explicitly asks to verify a quote.
+
+If the user asked about discounts for this quote and its lookup succeeded with an empty list, say in the response language, “No coupons are currently available for this quote.”
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `hotel_id` | string | yes | Selected hotel ID |
+| `rate_code` | string | yes | Latest `check_room_availability` rate code |
+| `check_in_date`, `check_out_date` | string | yes | Verified stay dates in `YYYY-MM-DD` |
+| `currency` | string | yes | Latest same-channel checked `rateInfos[].currencyCode`; the service validates it against the authenticated settlement currency. This input is needed before any coupon response exists |
+| `total_price` | number | yes | Checked pre-coupon total for all rooms and all nights, in currency major units |
+
+A successful response has `ok=true` and:
+
+```json
+{
+  "ok": true,
+  "data": {
+    "coupons": [
+      {
+        "coupon_code": "example-coupon",
+        "discount_amount": 20,
+        "payable_amount": 108,
+        "currency": "CNY",
+        "remaining_quantity": 480
+      }
+    ],
+    "message": "Coupon preview does not reserve quota."
+  }
+}
+```
+
+| Response field | Type | Meaning |
+|---|---|---|
+| `coupons` | array | Only coupons usable for this booking; `[]` means no eligible coupon |
+| `coupons[].coupon_code` | string | Returned code to pass to `create_booking` when the user chooses this coupon |
+| `coupons[].discount_amount` | number | Expected actual discount for this booking, in currency major units |
+| `coupons[].payable_amount` | number | Post-coupon room charge, in currency major units; excludes separately listed payment-processing fees. Use it as `expected_payable_amount` when that coupon is confirmed; Stripe's `pay_order.data.payable_amount` already includes the fee |
+| `coupons[].currency` | string | Transaction currency of this booking's preview amounts; must match the checked quote, not necessarily the coupon template's original currency |
+| `coupons[].remaining_quantity` | integer | For Skill campaigns, shared quota minus reserved and redeemed uses. Ordinary eligible coupons can return zero; use the returned list for eligibility. Neither a personal coupon count nor a reservation. |
+| `message` | string | Usage guidance, not a booking or payment confirmation |
+
+The call may lazily issue eligible Skill campaign coupons once per account and coupon configuration. Issuance and preview do not reserve quota; successful booking binding does. Do not present a preview as an already applied discount or guaranteed quota. There are no `available` or `unavailableReasonCode` fields and no unavailable promotional coupons from `/support`.
+
+Use the same authenticated account, hotel, checked rate, dates, currency, and pre-coupon total for preview and booking. `request_id` is a `create_booking` argument, not a coupon-query argument.
+
 ### MCP tool `create_booking`
 
 Request fields:
@@ -422,11 +477,84 @@ The backend may technically accept an omitted email, but this skill must not cal
 
 Return `data.agent_ref_id` as the TourMind order number.
 
+#### Coupon-aware booking creation
+
+The existing booking fields remain required as documented above. Add:
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `request_id` | string | When using a coupon | Creation idempotency ID, 1–64 bytes; retain it for the same creation attempt |
+| `coupon_code` | string | Optional | A code returned by `query_available_coupons`; omit it to leave this call without a coupon binding |
+| `expected_payable_amount` | number | When using a coupon | User-confirmed post-coupon room charge in currency major units, excluding separately listed payment fees |
+
+Keep `total_price` as the checked **pre-coupon** total. For a CNY 128 booking with a CNY 20 discount, send `total_price=128` and `expected_payable_amount=108`, not `total_price=108`.
+
+The successful `data` retains the existing fields and includes:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `agent_ref_id` | string | Order number for query, payment, and cancellation |
+| `request_id` | string | Creation idempotency ID |
+| `request_state` | string | Creation processing state; success is `SUCCEEDED` |
+| `total_price` | number | Pre-coupon order total, in currency major units |
+| `discount_amount` | number | Actual discount fixed by the successful coupon binding, in currency major units |
+| `payable_amount` | number | Post-coupon room charge, in currency major units; excludes payment-processing fees |
+| `currency` | string | Currency of these amounts |
+| `status` | string | Creation success returns `confirmed`; this does not prove payment or hotel confirmation |
+| `message` | string | Creation result and next-step guidance |
+| `replayed` | boolean | `true` when an idempotent retry returns an existing order; omitted on normal first success |
+
+The server rechecks eligibility, remaining quota, and the actual discount. An unavailable coupon, exhausted quota, or mismatch with `expected_payable_amount` rejects creation: refresh eligible coupons and obtain confirmation of the new amount; never silently remove the coupon or charge the original total.
+
+For the same creation attempt, keep `request_id` and **all business parameters identical**. A parameter mismatch under the same ID is rejected. Distinguish these outcomes:
+
+| Creation outcome | ID and recovery rule |
+|---|---|
+| Explicit `FAILED_NO_ORDER`, or authoritative reconciliation proving the attempt cannot still create a booking | End the failed attempt and use a new `request_id` for a new attempt. Refresh rate/coupon information as needed, and reconfirm changed booking terms or amounts. At most one automatic new attempt is allowed under the user's existing booking authorization; stop on repeated failure |
+| `PROCESSING`, `UNKNOWN`, timeout, connection loss, or ambiguous error | Keep the original ID and exact business request. At most two automatic retries, separated by a brief delay; if unresolved, stop automatic creation and reconcile the original attempt. Use `query_booking` when an order number is known, otherwise ask TourMind support to check it; do not switch IDs as a fallback |
+| `SUCCEEDED` or `replayed=true` | Continue with the existing returned order; do not create another booking |
+| Same ID with different parameters | Restore and reconcile the original request; do not bypass the conflict with a new ID |
+
+The current service may report these outcomes in error text rather than a structured `request_state`. Recognize the explicit `FAILED_NO_ORDER` marker; an HTTP error, `ok=false`, MCP `isError=true`, `booking failed`, `CONFIRM_FAILED`, or a lookup that has not found an order is not by itself proof that no booking can still be created. Requests without `request_id` retain the existing no-blind-retry behavior.
+
 ### MCP tool `query_booking`
 
 Request: `agent_ref_id`.
 
 Use for current order status and confirmation details. Do not use stale conversation state when the user supplies a different order number.
+
+Coupon-related fields are added inside the existing successful `data`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `discount_amount` | number | Discount from the currently active binding or redeemed coupon, in currency major units |
+| `payable_amount` | number | Order total minus the discount, in currency major units; excludes payment-processing fees |
+| `coupon_usage` | object or null | Current coupon binding only; `null` when none is returned, not a history list |
+
+`coupon_usage` fields:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | integer | Binding-record ID |
+| `coupon_id` | integer or null | Coupon ID |
+| `redeem_code_id` | integer or null | User coupon-entitlement record ID |
+| `channel_order_num` | string | Order number |
+| `channel_id` | integer | Order channel |
+| `agent_code` | string | Owning agent account |
+| `user_name` | string | Owning username |
+| `skill_source` | string | Order-source identifier |
+| `discount_amount` | integer | **Minor-unit** discount: CNY `2000` means CNY 20; unlike the outer `discount_amount` |
+| `currency_code` | string | Discount currency |
+| `status` | integer | `0` = no coupon use, `1` = quota reserved, `2` = redeemed |
+| `expires_at` | string or null | Reservation-expiry time |
+| `consumed_at` | string or null | Redemption time |
+| `released_at` | string or null | Release time |
+| `release_reason` | string | Release reason |
+| `created_at`, `updated_at` | string | Record timestamps |
+
+Timestamps are JSON date-time strings, for example `2026-11-13T10:00:00+08:00`; preserve the returned offset. Released `status=3` records are not returned as the current record. An elapsed reservation-expiry time alone does not prove release; confirm order closure and payment state.
+
+For user-visible discount and room-charge amounts, prefer the outer `discount_amount` and `payable_amount`. Do not subtract the nested minor-unit amount from a major-unit order total, deduct the coupon twice, or treat the post-coupon room charge as including Stripe fees.
 
 ### MCP tool `cancel_booking`
 
@@ -436,9 +564,19 @@ The response may include `status`, `cancel_fee`, `refund_amount` and `currency`.
 
 ### MCP tool `pay_order`
 
-Request: `agent_ref_id`, public `payment_method` value `Stripe`, `WeChat Pay`, or `Alipay`, and `user_confirmed=true`. For Stripe, also send `stripe_fee_acknowledged=true` only after the user accepts the displayed 3.5% fee.
+Request: `agent_ref_id` and the `payment_method` tool argument, using the exact API value `Stripe`, `微信支付` (WeChat Pay), `支付宝` (Alipay), or `支付宝AI付` (Alipay AI Pay). The existing ToB connection supplies authentication. Obtain payment-method confirmation and, for Stripe, acknowledgement of the fee in the conversation; do not invent extra tool arguments not accepted by the current tool definition.
 
-There is no custom return URL. Return `pay_url` to the user. For Stripe, also show the returned order amount, 3.5% fee and estimated payable amount before starting payment. Disclose that once charged, the Stripe processing fee is non-refundable even if the booking is later cancelled within the hotel's free-cancellation period, and obtain the user's explicit acknowledgement before calling `pay_order`.
+Before booking, use the latest same-channel `check_room_availability.data.room_types[].rateInfos[].currencyCode` as the coupon-query input currency. When a coupon is available, read the selected `coupons[].currency` and require it to match that checked currency; if `coupons=[]`, keep the checked currency because no coupon currency is returned. A mismatch requires refreshing/reconciling the quote, not guessing. Once an order exists, read `query_booking.data.currency` and use that order currency for payment-method selection; a later coupon query must not override it.
+
+For a `CNY` order, offer `Stripe`, `WeChat Pay` (`微信支付`), and `Alipay` (`支付宝`). `Alipay AI Pay` (`支付宝AI付`) is also CNY-only and may be offered only in a client with the native Qwen cashier; it returns `prepay_id`, not a normal clickable payment link. For every non-CNY order, including `USD`, the current interface supports `Stripe` only. Do not infer transaction currency from the user's language, converted display prices, CNY search-budget filters, or the Stripe checkout page's adaptive display currency.
+
+There is no custom return URL. Return `pay_url` to the user after the payment review defined in `SKILL.md`. For Stripe, confirm the current order's post-coupon room charge, the separate 3.5% fee and fee-inclusive total in the conversation before requesting a link. Use an applicable authoritative preview when available; otherwise label the fee and total as estimates. Disclose the fee's non-refundable nature even during free cancellation. After `pay_order`, show the actual returned fee and total, and obtain a new confirmation before presenting the link if these differ from the confirmed amounts.
+
+Coupon payment adds **no new `pay_order` arguments**: use the order reference, payment method, and the authentication documented above. Collect payment confirmation in the conversation. The service reads the order's bound discount snapshot. Never resend `coupon_code`, `discount_amount`, or `expected_payable_amount` to payment, and never subtract the coupon again. Use the order query's outer `payable_amount` for the post-coupon room charge and the payment response's explicit fee/payable breakdown for the final payment amount; a pre-coupon rate's Stripe fee preview is not a post-coupon payment quote.
+
+Use the amounts from the successful Stripe response. In `pay_order.data`, `order_amount` is the original room charge and `discount_amount` is the applied discount. Their difference should match the post-coupon room charge in `query_booking.data.payable_amount`. The Stripe fee applies to that room charge. Adding `stripe_payment_fee.fee_amount` once should give `pay_order.data.payable_amount` and, when returned, `stripe_payment_fee.payable_amount`. Both payment totals already include the fee. If fields are missing, use the current order and available payment breakdown to verify the total in the order currency. Withhold the link if the figures cannot be reconciled. For example, a USD 100.00 room charge with a USD 20.00 discount gives USD 80.00 in room charges and a USD 2.80 fee. The Stripe payment total is USD 82.80.
+
+The existing payment response branches remain unchanged: WeChat Pay and Alipay return `pay_url`, `expires_at`, and `one_time`; Stripe returns its payment link and fee breakdown; Alipay AI Pay returns `prepay_id` for the native Qwen cashier. Payment success is established by `query_booking`, not a link or prepayment ID.
 
 ## Candidate verification and ranking
 
@@ -446,12 +584,12 @@ Use all candidates needed for a fair top-five choice; do not merely display the 
 
 1. Preserve the complete original `search_hotels` candidate pool. Exclude search-level hard failures, including explicit radius and star constraints, only from the recommendation pool; record all failed hard constraints on the original candidate.
 2. Split the remaining candidates into batches of at most 20 hotel IDs and call `batch_query_room_rates`. Run one call when one batch is sufficient; when multiple batches are required, run no more than three calls concurrently. Process each item independently and retain partial successes. Use `query_room_rates` when only one hotel needs rates; do not use it merely to replace a missing, empty, or failed batch item.
-3. Filter products by occupancy, room count, strict budget, requested room/meal and other hard fields.
+3. Filter on non-price requirements first. For coupon comparisons, verify each remaining quote with `check_room_availability` and `query_available_coupons`, then apply the budget and price sort using the lowest eligible payable amount or the checked live total for an empty list. Separate lookup failures from verified results. For an explicit pre-coupon budget or a request to skip coupons, use the original price for the budget.
 4. Drop candidates with no matching live product only from the recommendation pool; retain their identifiers and `no matching live product` status in the original pool.
 5. Treat `is_on_request=true` as supplier-confirmation inventory, not immediate availability. Exclude it when the user explicitly requires immediately bookable or real-time available inventory; otherwise rank it after `is_on_request=false` and use the localized label equivalent of `Inventory requires supplier confirmation`.
 6. Resolve required facilities through hotel details when needed.
 7. Apply the user's explicit sort first.
-8. Default tie-break order: number/strength of verified preference matches, immediate bookability, distance, live stay total, cancellation flexibility.
+8. Default tie-break order: number/strength of verified preference matches, immediate bookability, distance, comparable stay total, cancellation flexibility.
 9. Select five. If fewer qualify, show fewer and state why.
 
 Generate each `Why it matches` statement from evidence that affected ranking. Good examples:
@@ -475,7 +613,7 @@ Do not use generic praise or cached price. If the user asks to view all returned
 | Address | `get_hotel_detail.data.hotel.address_cn`, then `address` |
 | Hero image | Hotel-image priority described above; render it without exposing the source URL as a separate link |
 | Hotel detail page | The same hotel's `query_room_rates.data.web_url` or successful `batch_query_room_rates.data.results[].data.web_url`; never use `search_hotels.data.web_url` |
-| Room/price | Matching live product from `query_room_rates` or a successful `batch_query_room_rates` item; convert for presentation to the selected display currency when necessary |
+| Room/price | Exact matching live product. For signed-in coupon comparisons, use the checked coupon result for this product and label discounted prices; convert for display when necessary. |
 | Cancellation | Matching product's `cancellation_policy` |
 | Tax or fee note | Show only explicit tax or fee data returned by the API, or when the user asks |
 | Match reason | Verified user constraint/preference fields only |
@@ -567,6 +705,10 @@ The `reason` codes below apply to `query_room_rates` responses and individual `b
 | `reason=invalid_request` | Correct the request before retrying |
 | Budget-capped search empty | Optionally probe without budget only to diagnose over-budget inventory |
 | Rate check failed | Re-run availability once for the selected rate; if still failed, report it |
-| Booking creation failed | Report the error; do not retry with guessed guest/order data |
+| Booking creation failed | Do not infer no order from an error alone. Only explicit `FAILED_NO_ORDER` or authoritative no-order reconciliation allows one automatic new attempt with a fresh ID; reconfirm changed terms and stop if that attempt also fails |
+| Coupon lookup fails for one quote | For an ordinary service failure, mark this quote’s coupon status unknown and continue comparing the other quotes. For authentication or permission errors follow the channel’s access guidance. |
+| Coupon unavailable, quota exhausted, or confirmed post-coupon amount changed | Refresh `query_available_coupons` and obtain a new amount confirmation; do not silently drop the coupon or create at the pre-coupon price |
+| Same `request_id` with different parameters | Restore the original request and resolve its outcome; do not bypass the conflict with a new ID |
+| Coupon booking processing or outcome unknown | Keep the same ID and exact parameters for at most two automatic retries; if unresolved, stop automatic creation and reconcile the original attempt, never switch IDs as a fallback |
 
 Use `batch_query_room_rates` for multi-hotel rate retrieval, with at most 20 hotels per call and at most three concurrent batch calls per client. Keep booking, cancellation and payment operations sequential and explicitly confirmed.

@@ -20,6 +20,8 @@ Tourmind-Booking-Mcp/
 
 ## Product model
 
+With the authenticated business connection, the companion Skill verifies eligible live quotes and checks coupons before comparing prices. If the traveler declines coupons, it lists the original live rates and verifies the selected rate before booking.
+
 The MCP service provides stable enterprise hotel tools, including `batch_query_room_rates` for partial-success live-rate retrieval across up to 20 hotels. Search, single/batch rate, availability, and booking tools support repeated per-room adult/child occupancy. The local Skill defines the current user workflow and can evolve independently as search, ranking, price verification, booking, and display strategies improve.
 
 Hotel-list and hotel-detail tools may return a read-only `data.web_url`. The companion Skill localizes the returned page to Chinese, English, Japanese, Korean, Spanish, or Arabic according to the user's language while preserving the complete access ticket; unsupported languages fall back to English.
@@ -58,7 +60,7 @@ The Agent calls `check_skill_update` once when the Skill is first used in every 
 
 ## Development handoff
 
-The server implementation must satisfy `TourMind MCP-FORMAT.md`, including all eleven tools referenced by the companion Skill. Transport framework, hosting, deployment, internal forwarding, and release infrastructure are development decisions and are outside this package.
+The server implementation must satisfy `TourMind MCP-FORMAT.md`, including all twelve tools referenced by the companion Skill and authenticated `query_available_coupons`. Transport framework, hosting, deployment, internal forwarding, and release infrastructure are development decisions and are outside this package.
 
 ## TourMind hotel booking ecosystem
 
@@ -66,7 +68,7 @@ Choose the package that matches the audience and connection model:
 
 | Audience | Integration | Authentication model | Repository |
 |---|---|---|---|
-| Consumer / ToC | Direct HTTP Skill | Public search and availability; `user_key` only for order operations | [Hotel Booking AI](https://github.com/tourmind-com/Hotel-Booking-AI) |
+| Consumer / ToC | Direct HTTP Skill | Public search and availability; `user_key` for coupon queries and order operations | [Hotel Booking AI](https://github.com/tourmind-com/Hotel-Booking-AI) |
 | Business / ToB | Direct HTTP Skill | Skill Token required for every API call | [TourMind Booking Skill](https://github.com/tourmind-com/Tourmind-Booking-Skills) |
-| Consumer / ToC | MCP package + companion Skill | Public MCP connection; `user_key` only for order operations | [Hotel Booking AI MCP](https://github.com/tourmind-com/Hotel-Booking-AI-MCP) |
+| Consumer / ToC | MCP package + companion Skill | Public MCP connection; `user_key` for coupon queries and order operations | [Hotel Booking AI MCP](https://github.com/tourmind-com/Hotel-Booking-AI-MCP) |
 | Business / ToB | MCP package + companion Skill | Bearer-authenticated MCP connection | **[TourMind Booking MCP](https://github.com/tourmind-com/Tourmind-Booking-MCP)** |
