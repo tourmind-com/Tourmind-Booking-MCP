@@ -12,13 +12,16 @@ Tourmind-Booking-Mcp/
     └── tourmind-booking/
         ├── SKILL.md
         └── references/
-            └── parameter_guide.md
+            ├── parameter_guide.md
+            └── ota_price_comparison.md
 ```
 
 - `skill/tourmind-booking/` is distributed to users and defines the Agent's hotel-search, price-query, booking, payment, and update behavior.
 - `TourMind MCP-FORMAT.md` defines the user-facing MCP connection example and the capability contract for the development team.
 
 ## Product model
+
+The companion Skill compares the TourMind stay total with available online travel agency (OTA) and official hotel website prices for the first qualifying hotel in a search or a hotel the traveler selects. Each offer links to its source. See the [comparison workflow](skill/tourmind-booking/references/ota_price_comparison.md).
 
 With the authenticated business connection, the companion Skill verifies eligible live quotes and checks coupons before comparing prices. If the traveler declines coupons, it lists the original live rates and verifies the selected rate before booking.
 
@@ -60,7 +63,7 @@ The Agent calls `check_skill_update` once when the Skill is first used in every 
 
 ## Development handoff
 
-The server implementation must satisfy `TourMind MCP-FORMAT.md`, including all twelve tools referenced by the companion Skill and authenticated `query_available_coupons`. Transport framework, hosting, deployment, internal forwarding, and release infrastructure are development decisions and are outside this package.
+The server implementation must satisfy `TourMind MCP-FORMAT.md`, including the thirteen tools referenced by the companion Skill. Transport framework, hosting, deployment, internal forwarding, and release infrastructure are development decisions and are outside this package.
 
 ## TourMind hotel booking ecosystem
 

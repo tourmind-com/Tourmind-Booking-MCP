@@ -40,6 +40,7 @@ Configure the token in the MCP client's `Authorization` header as `Bearer <token
 | `get_hotel_detail` | Read | View hotel details, facilities, fees, and images |
 | `query_room_rates` | Read | Get live room products, rates, meals, and cancellation terms |
 | `batch_query_room_rates` | Read | Get live room products for up to 20 hotels with partial-success results |
+| `query_ota_hotel_rates` | Read | Get available OTA and official hotel website prices for one hotel and stay |
 | `check_room_availability` | Read | Recheck the selected room and price before booking |
 | `query_available_coupons` | Coupon entitlement / preview | Query eligible coupons and post-coupon room charges; may issue entitlement, but does not reserve quota |
 | `create_booking` | Write | Create a booking after explicit confirmation |
@@ -67,6 +68,10 @@ query_booking / cancel_booking
 ```
 
 For a budget including coupons, omit both pre-coupon search price bounds and compare the verified payable prices locally. For explicit pre-coupon budgets or requests to skip coupons, send applicable `search_hotels.lowest_price` and `highest_price` as CNY totals for the entire stay across all requested rooms, never as nightly values. It must not quote `search_hotels.min_price` as a live bookable price. For multiple candidates it uses `batch_query_room_rates`, with no more than 20 hotel IDs per call and no more than three concurrent batch calls; it uses `query_room_rates` when only one hotel needs rates. It must use the latest `check_room_availability` result when creating a booking. Search, live-rate, availability, and booking tools share the repeated per-room occupancy fields `adults`, `children`, `children_ages`, and `room_count`. Before `create_booking`, the Agent must present the companion Skill's final booking-confirmation template and receive explicit confirmation. The template includes per-room adult/child occupancy, children's ages, check-in/out times from `get_hotel_detail`, any explicit `hotel.fees.mandatory` disclosure, the tax notice and the 7×24 customer-service contact.
+
+## External hotel price comparison
+
+Compare the first qualifying hotel after ranking, or the hotel the traveler selects. Use `query_ota_hotel_rates` for external stay totals and source links. Match the dates, room count, adults and children to the TourMind room quote. If the tool or occupancy is unavailable, keep the TourMind result. See the [comparison workflow](skill/tourmind-booking/references/ota_price_comparison.md) for inputs, returned fields and display rules.
 
 ## Coupon preview, booking, and payment amounts
 
@@ -151,9 +156,9 @@ Tool input:
   "skill_update": {
     "available": true,
     "display_to_user": true,
-    "latest_version": "1.1.0",
-    "message": "Version 1.1.0 adds coupon-aware hotel comparisons and shows the Stripe total after the room discount.",
-    "release_source_url": "https://updates.tourmind.com/skills/booking/1.1.0"
+    "latest_version": "1.1.1",
+    "message": "Version 1.1.1 compares the TourMind stay total with available OTA and hotel website prices for the first qualifying hotel or a hotel you select.",
+    "release_source_url": "https://updates.tourmind.com/skills/booking/1.1.1"
   }
 }
 ```
@@ -201,15 +206,15 @@ When no update is available, return `available=false` and `display_to_user=false
 
 The development implementation must:
 
-- Expose the twelve tools and field contracts referenced by the companion Skill, including `check_skill_update`, `batch_query_room_rates`, and `query_available_coupons`.
+- Expose the thirteen tools and field contracts listed above.
 - Define `check_skill_update` as read-only and idempotent with one required semantic-version string: `current_version`.
 - Use `current_version` to determine whether an update is available. The internal version source and comparison implementation are development decisions.
 - Keep the check stateless. The Agent, not the server, controls the new-conversation and 24-hour call cadence.
 - Return `skill_update` as a top-level `check_skill_update` result field so the Agent can follow the update experience above.
-- Do not require the eleven hotel, coupon, and order tools to receive the Skill version.
+- Do not require the twelve hotel, coupon, and order tools to receive the Skill version.
 - Reject malformed `current_version` values with a concrete validation error.
 - Allow the release service to change `message` and `release_source_url` without requiring a local MCP connection change.
-- Require the MCP connection's Bearer credential for all twelve tools, including coupon preview. Keep it out of tool arguments and user-visible results. When the credential is missing or rejected, return recovery guidance that tells the user to sign in and create a token at `https://tourmind.com/user/skill-token`; if the user has no account, register for a business account at `https://tourmind.com/admin/skillSignup`; developers and individual users should use the Skill version intended for their user type.
+- Require the MCP connection's Bearer credential for all thirteen tools, including coupon preview. Keep it out of tool arguments and user-visible results. When the credential is missing or rejected, return recovery guidance that tells the user to sign in and create a token at `https://tourmind.com/user/skill-token`; if the user has no account, register for a business account at `https://tourmind.com/admin/skillSignup`; developers and individual users should use the Skill version intended for their user type.
 - Allow authenticated hotel-search and room-rate tools to return read-only `data.web_url` values, and keep the same opaque access ticket valid when only the supported locale path segment changes.
 - Accept `children` and `children_ages` as repeated per-room occupancy fields on hotel search, single/batch rate query, availability check, and booking tools. Require the age-array length to equal `children`, with every age from 0 through 17.
 - Implement `batch_query_room_rates` for 1–20 string hotel IDs with partial-success results, stable input order, structured item reasons, and a fixed server-side worker pool. One failed or empty item must not discard successful items.
@@ -224,5 +229,6 @@ Server framework, hosting, deployment commands, internal headers, token storage,
 skill/tourmind-booking/
 ├── SKILL.md
 └── references/
-    └── parameter_guide.md
+    ├── parameter_guide.md
+    └── ota_price_comparison.md
 ```

@@ -64,9 +64,9 @@ The update tool may return:
   "skill_update": {
     "available": true,
     "display_to_user": true,
-    "latest_version": "1.1.0",
-    "message": "Version 1.1.0 adds coupon-aware hotel comparisons and shows the Stripe total after the room discount.",
-    "release_source_url": "https://updates.tourmind.com/skills/booking/1.1.0"
+    "latest_version": "1.1.1",
+    "message": "Version 1.1.1 compares the TourMind stay total with available OTA and hotel website prices for the first qualifying hotel or a hotel you select.",
+    "release_source_url": "https://updates.tourmind.com/skills/booking/1.1.1"
   }
 }
 ```
@@ -112,7 +112,7 @@ If the MCP connection has no credential, or if a tool reports an authentication 
 - Resolve relative dates in the user's timezone and show the exact dates used.
 - For a date without a year, use the next future occurrence and disclose the assumption.
 - Default `room_count` to 1 when omitted.
-- If `adults` is also omitted, default to 1 adult per room. Tell the user that the search uses 1 guest in 1 room and invite them to provide the guest count if multiple people will stay. Translate this notice into the user's language.
+- Preserve occupancy already given or disclosed for this stay. For a new [OTA price comparison](ota_price_comparison.md) with no established occupancy, use 1 room, 2 adults and 0 children across both queries. For other searches, default a missing adult count to 1 per room. Disclose occupancy assumptions in the user's language.
 - Preserve any adult count the user already provided; never replace it with the default.
 - Default `children` to 0 and `children_ages` to `[]` when omitted.
 - `adults`, `children`, and `children_ages` describe one room; `room_count` repeats that same occupancy for every room.
@@ -397,6 +397,10 @@ Within each request, the server uses a fixed four-worker pool and preserves inpu
 ```
 
 `matched` counts hotels with products, `empty` counts successful `no_matching_live_room` results, and `failed` counts per-hotel errors. The documented rate-query `reason` codes apply to each `data.results[]` item independently. Keep successful items when another item fails. Each successful item may include that hotel's read-only `data.web_url`; apply **Returned result-page URL language** before showing it. Do not call individual `query_room_rates` merely to replace a missing, empty, or failed batch item; preserve the item status and handle its `reason` truthfully.
+
+### MCP tool `query_ota_hotel_rates`
+
+Use the [OTA price comparison reference](ota_price_comparison.md) for this tool’s occupancy limits, request fields, returned offers and display rules.
 
 ### MCP tool `check_room_availability`
 
